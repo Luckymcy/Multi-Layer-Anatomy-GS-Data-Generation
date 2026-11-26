@@ -12,7 +12,7 @@ import shutil
 import numpy as np
 from PIL import Image
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import vtk_to_numpy, numpy_to_vtk
 
 import generate_heart_exterior_teachers_v4 as exterior
 import generate_heart_teachers_v2 as legacy
@@ -45,6 +45,9 @@ def main():
     parser.add_argument('--source-teachers', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--name', default='heart_adjacent_fat_preserved')
+    parser.add_argument('--camera-light', action='store_true', help='PBR with only white camera headlight intensity 1')
+    parser.add_argument('--compact', action='store_true', help='Write only dataset files and manifest')
+    parser.add_argument('--preserve-source-sparse', action='store_true')
     parser.add_argument('--lower-fill-intensity', type=float, default=0.0,
                         help='Neutral lower fill for fat surfaces; 0 preserves legacy lighting')
     args = parser.parse_args()
@@ -60,9 +63,17 @@ def main():
     center = np.asarray(manifest['camera']['center'])
     radius = manifest['camera']['radius']
     reader = vtk.vtkPLYReader()
-    reader.SetFileName(args.mesh)
-    reader.Update()
+    if Path(args.mesh).suffix != '.npz':
+        reader.SetFileName(args.mesh)
+        reader.Update()
     surface = reader.GetOutput()
+    if Path(args.mesh).suffix == '.npz':
+        data = np.load(args.mesh)
+        surface = vtk.vtkPolyData(); points=vtk.vtkPoints()
+        points.SetData(numpy_to_vtk(data['vertices'],deep=True)); surface.SetPoints(points)
+        faces=np.column_stack((np.full(len(data['faces']),3),data['faces'])).astype(np.int64)
+        cells=vtk.vtkCellArray(); cells.SetCells(len(faces),numpy_to_vtk(faces.ravel(),deep=True,array_type=vtk.VTK_ID_TYPE))
+        surface.SetPolys(cells); surface.GetPointData().SetNormals(numpy_to_vtk(data['normals'],deep=True))
     if surface.GetNumberOfPoints() == 0:
         raise ValueError(f'No surface points found in {args.mesh}')
     color = (0.84, 0.70, 0.47)
@@ -70,7 +81,12 @@ def main():
     renderer = vtk.vtkRenderer()
     renderer.SetBackground(0, 0, 0)
     renderer.SetBackgroundAlpha(0)
-    exterior.add_lights(renderer, center, radius)
+    if args.camera_light:
+        renderer.AutomaticLightCreationOff()
+        light=vtk.vtkLight(); light.SetLightTypeToHeadlight()
+        light.SetColor(1,1,1); light.SetIntensity(1); renderer.AddLight(light)
+    else:
+        exterior.add_lights(renderer, center, radius)
     if args.lower_fill_intensity > 0:
         for direction in ((0, -0.8, -1.5), (-0.7, 0.9, -0.8)):
             light = vtk.vtkLight()
@@ -125,7 +141,7 @@ def main():
         Image.fromarray(np.round(target_rgba * 255).astype(np.uint8), 'RGBA').save(path)
         poses.append((position, target))
         visible_counts.append(int(((a > 0.5) & ((foreground > 0.5) | (base_alpha < 0.5))).sum()))
-        if index in (20, 70, 100):
+        if index in (20, 70, 100) and not args.compact:
             base_a = np.clip(downsample(base_alpha, 512), 0, 1)
             base_straight = downsample(base_rgb, 512) / np.maximum(base_a[..., None], 1e-6)
             base_rgba = np.concatenate((np.clip(base_straight, 0, 1), base_a[..., None]), axis=2)
@@ -138,6 +154,8 @@ def main():
             print(f'Rendered {index + 1}/{len(cameras)} L7 targets', flush=True)
     points = legacy.sample_points(surface, 60000, 49)
     legacy.write_colmap(str(output), poses, 512, 512, cameras[0]['fov_y_degrees'], points, color)
+    if args.preserve_source_sparse:
+        shutil.copytree(Path(args.source_teachers)/'sparse',output/'sparse',dirs_exist_ok=True)
     for name in ('train.txt', 'test.txt'):
         shutil.copyfile(Path(args.source_teachers) / name, output / name)
     info = {
@@ -147,6 +165,8 @@ def main():
         'composition': 'Frozen L6 premultiplied RGB/alpha + fat mesh; expected inverse-depth occlusion with 0.4 mm transition.',
         'previews': review_paths,
         'lower_fill_intensity': args.lower_fill_intensity,
+        'lighting': 'PBR + only white camera headlight intensity 1' if args.camera_light else 'Legacy scene lights',
+        'surface_reconstruction_note': 'New CT-derived mesh may differ from historical preserved mesh; geometry of trained Gaussians remains frozen.',
     }
     (output / 'manifest.json').write_text(json.dumps(info, indent=2), encoding='utf-8')
     window.Finalize()

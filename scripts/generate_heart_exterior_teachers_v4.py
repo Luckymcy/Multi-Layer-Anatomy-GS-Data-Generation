@@ -232,7 +232,15 @@ def material_actor(surface, color, roughness, specular, opacity=1.0):
     return actor
 
 
-def add_lights(renderer, center, radius):
+def add_lights(renderer, center, radius, lower_fill_intensity=0.0,
+               camera_fill_intensity=0.0):
+    """Keep legacy lights by default; optional neutral rear and camera fill.
+
+    The camera light follows the active camera, including negative-Z views.
+    These parameters change illumination only, never actors or surface colors.
+    """
+    if lower_fill_intensity < 0 or camera_fill_intensity < 0:
+        raise ValueError('Fill intensities must be nonnegative')
     renderer.AutomaticLightCreationOff()
     lights = [
         ((1.2, -1.0, 1.4), (1.0, 0.86, 0.78), 1.55),
@@ -246,6 +254,22 @@ def add_lights(renderer, center, radius):
         light.SetFocalPoint(*center)
         light.SetColor(*color)
         light.SetIntensity(intensity)
+        renderer.AddLight(light)
+
+    if lower_fill_intensity:
+        for direction in ((0, -0.8, -1.5), (-0.7, 0.9, -0.8)):
+            light = vtk.vtkLight()
+            light.SetLightTypeToSceneLight()
+            light.SetPosition(*(center + np.asarray(direction) * radius * 2.2))
+            light.SetFocalPoint(*center)
+            light.SetColor(1, 1, 1)
+            light.SetIntensity(lower_fill_intensity)
+            renderer.AddLight(light)
+    if camera_fill_intensity:
+        light = vtk.vtkLight()
+        light.SetLightTypeToHeadlight()
+        light.SetColor(1, 1, 1)
+        light.SetIntensity(camera_fill_intensity)
         renderer.AddLight(light)
 
 

@@ -112,13 +112,15 @@ def write_split(output, pose_count, base_view_count):
 
 def render_layer(output, actors, poses, active_surface, active_color,
                  center, radius, output_size, render_size, view_angle,
-                 point_count, layer_index, base_view_count):
+                 point_count, layer_index, base_view_count,
+                 lower_fill_intensity=0.0, camera_fill_intensity=0.0):
     images_dir = os.path.join(output, "images")
     os.makedirs(images_dir, exist_ok=True)
     renderer = vtk.vtkRenderer()
     renderer.SetBackground(0.0, 0.0, 0.0)
     renderer.SetBackgroundAlpha(0.0)
-    exterior.add_lights(renderer, center, radius)
+    exterior.add_lights(renderer, center, radius,
+                        lower_fill_intensity, camera_fill_intensity)
     window = vtk.vtkRenderWindow()
     window.SetOffScreenRendering(1)
     window.SetAlphaBitPlanes(1)
@@ -175,8 +177,12 @@ def main():
     parser.add_argument("--render-size", type=int, default=1024)
     parser.add_argument("--output-size", type=int, default=512)
     parser.add_argument("--point-count", type=int, default=60000)
+    parser.add_argument("--lower-fill-intensity", type=float, default=0.0)
+    parser.add_argument("--camera-fill-intensity", type=float, default=0.0)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
+    if args.lower_fill_intensity < 0 or args.camera_fill_intensity < 0:
+        parser.error('Fill intensities must be nonnegative')
 
     if os.path.exists(args.output_dir):
         if not args.overwrite:
@@ -255,6 +261,8 @@ def main():
             args.point_count,
             layer_index,
             base_count,
+            lower_fill_intensity=args.lower_fill_intensity,
+            camera_fill_intensity=args.camera_fill_intensity,
         )
         new_entries.append(
             {
@@ -286,6 +294,8 @@ def main():
             "output_size": args.output_size,
             "downsample": "Lanczos",
             "material": "PBR",
+            "lower_fill_intensity": args.lower_fill_intensity,
+            "camera_fill_intensity": args.camera_fill_intensity,
             "L4_sdf_sigma_mm": 1.0,
             "L5_sdf_sigma_mm": 0.8,
             "L6_sdf_sigma_mm": 0.16,
